@@ -4,6 +4,7 @@ const manager = require('flows-file-manager')
 const eol = require('eol')
 const yaml = require('js-yaml')
 const crypto = require('crypto')
+const { isDeepStrictEqual } = require('node:util')
 const functionsTemplatesHandler = require('./functions-templates-handler')
 const { writeFileAtomic } = functionsTemplatesHandler
 
@@ -38,7 +39,8 @@ const DEFAULT_CFG = {
     extractFunctionsTemplates: true,
     restoreFunctionsTemplates: false,
     enableArtifact: true,
-    fastJsonSplit: true
+    fastJsonSplit: true,
+    semanticYamlComparison: false
 }
 
 /**
@@ -51,7 +53,9 @@ function writeSplitterConfig(cfg, projectPath) {
     try {
         const splitterCfgToWrite = JSON.parse(JSON.stringify(cfg))
         delete splitterCfgToWrite.monolithFilename
-        writeFileAtomic(path.join(projectPath, splitCfgFilename), eol.auto(JSON.stringify(splitterCfgToWrite, null, 2)))
+        const file = path.join(projectPath, splitCfgFilename)
+        const content = eol.auto(JSON.stringify(splitterCfgToWrite, null, 2))
+        if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== content) writeFileAtomic(file, content)
     } catch (error) {
         RED.log.warn(`[node-red-contrib-flow-splitter-extended] Could not write splitter config '${splitCfgFilename}': ${error}`)
     }
@@ -212,6 +216,22 @@ function removeStaleFiles(dir, keep) {
     }
 }
 
+// Only the top-level list of uniquely identified flow nodes is unordered.
+function sameYamlFlow(previous, generated) {
+    try {
+        const normalize = content => {
+            const nodes = yaml.load(content.toString('utf8'))
+            if (!Array.isArray(nodes) || !nodes.every(node => node && typeof node.id === 'string') ||
+                new Set(nodes.map(node => node.id)).size !== nodes.length) return nodes
+            return nodes.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+        }
+        return isDeepStrictEqual(normalize(previous), normalize(generated))
+    } catch {
+        // Invalid existing YAML must be replaced, not silently retained.
+        return false
+    }
+}
+
 /**
  * flows-file-manager currently writes every generated source file on every
  * deploy. Generate into a private staging tree and promote only changed
@@ -235,8 +255,11 @@ function constructTreeFilesIncrementally(flowSet, cfg, projectPath) {
             for (const file of files) {
                 const from = path.join(fromDir, file)
                 const to = path.join(toDir, file)
-                if (!fs.existsSync(to) || fs.readFileSync(from).compare(fs.readFileSync(to)) !== 0) {
-                    writeFileAtomic(to, fs.readFileSync(from))
+                const generated = fs.readFileSync(from)
+                const previous = fs.existsSync(to) ? fs.readFileSync(to) : null
+                const isYaml = /\.ya?ml$/i.test(file)
+                if (!previous || (generated.compare(previous) !== 0 && !(cfg.semanticYamlComparison === true && isYaml && sameYamlFlow(previous, generated)))) {
+                    writeFileAtomic(to, generated)
                 }
             }
             removeStaleFiles(toDir, new Set(files))

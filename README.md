@@ -145,7 +145,8 @@ Default configuration file =
   "extractFunctionsTemplates": true,
   "restoreFunctionsTemplates": false,
   "enableArtifact": true,
-  "fastJsonSplit": true
+  "fastJsonSplit": true,
+  "semanticYamlComparison": false
 }
 ```
 
@@ -157,6 +158,8 @@ You can freely edit the config file, the changes are taken into account at the n
 - `extractFunctionsTemplates`: additional extraction of function and ui-template nodes
 - `enableArtifact`: **default `true`.** Writes a backup monolith flow file to `artifact/flows.json` on every reload/start event, and is used to automatically restore flows if a rebuild from `src/` ever fails (see [Backward Compatibility & Safety](#backward-compatibility--safety)). Set to `false` only if you don't want this backup written at all.
 - `fastJsonSplit`: **default `true`.** Uses an in-memory JSON splitter that avoids rebuilding a full `FlowSet` and rereading every generated file. Set to `false` to use the legacy `flows-file-manager` path.
+- `semanticYamlComparison`: **default `false`.** Opt in to preserving existing YAML split files when their parsed contents match the generated flows, even if formatting, comments or the order of top-level nodes with unique IDs differ. Nested array order remains significant. Actual content changes or invalid YAML cause a rewrite. JSON splitting is unaffected.
+
 ## Installation
 
 Run the following command in your Node-RED user directory - typically `~/.node-red`:

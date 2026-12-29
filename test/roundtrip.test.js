@@ -3,6 +3,7 @@ const assert = require('node:assert')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const yaml = require('js-yaml')
 const privateRED = require('./red')
 
 const flows = [
@@ -136,3 +137,43 @@ for (const fileFormat of ['json', 'yaml']) test(`${fileFormat}: duplicate global
     const rebuilt = await env.boot()
     assert.strictEqual(rebuilt.filter(n => n.type === 'global-config').length, 1)
 })
+
+
+test('yaml: preserves formatting and node order on unchanged deploys when opted in', async () => {
+    const env = setup({ fileFormat: 'yaml', extractFunctionsTemplates: false, semanticYamlComparison: true })
+    await env.deploy(flows)
+    const file = path.join(env.src, 'tabs', 'main-t.yaml')
+    const nodes = yaml.load(fs.readFileSync(file, 'utf8'))
+    const custom = '# custom formatting\n' + yaml.dump(nodes.reverse(), { sortKeys: true, flowLevel: 1 })
+    fs.writeFileSync(file, custom)
+    const config = path.join(env.userDir, '.config.flow-splitter.json')
+    const old = new Date('2000-01-01T00:00:00Z')
+    fs.utimesSync(file, old, old)
+    fs.utimesSync(config, old, old)
+    await env.deploy(flows)
+    assert.strictEqual(fs.readFileSync(file, 'utf8'), custom)
+    assert.strictEqual(fs.statSync(file).mtimeMs, old.getTime())
+    assert.strictEqual(fs.statSync(config).mtimeMs, old.getTime())
+    const changed = flows.map(node => node.id === 'f1' ? { ...node, wires: [['d1', 'u1']] } : node)
+    await env.deploy(changed)
+    assert.deepStrictEqual(byId(yaml.load(fs.readFileSync(file, 'utf8'))).f1.wires, [['d1', 'u1']])
+    await env.deploy(changed.map(node => node.id === 'f1' ? { ...node, wires: [['u1', 'd1']] } : node))
+    assert.deepStrictEqual(byId(yaml.load(fs.readFileSync(file, 'utf8'))).f1.wires, [['u1', 'd1']])
+    fs.writeFileSync(file, '[invalid')
+    await env.deploy(flows)
+    assert.deepStrictEqual(byId(yaml.load(fs.readFileSync(file, 'utf8'))).f1.wires, [['d1']])
+    assert.deepStrictEqual(env.log.error, [])
+})
+
+for (const options of [{}, { semanticYamlComparison: false }]) {
+    test(`yaml: retains bytewise comparison with ${JSON.stringify(options)}`, async () => {
+        const env = setup({ fileFormat: 'yaml', extractFunctionsTemplates: false, ...options })
+        await env.deploy(flows)
+        const file = path.join(env.src, 'tabs', 'main-t.yaml')
+        const original = fs.readFileSync(file, 'utf8')
+        fs.writeFileSync(file, '# custom formatting\n' + original)
+        await env.deploy(flows)
+        assert.strictEqual(fs.readFileSync(file, 'utf8'), original)
+        assert.deepStrictEqual(env.log.error, [])
+    })
+}
